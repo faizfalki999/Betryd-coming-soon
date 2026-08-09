@@ -6,7 +6,7 @@ import App from './App.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Analytics />
+    <Analytics mode={import.meta.env.DEV ? 'development' : 'production'} />
     <App />
   </StrictMode>,
 )
