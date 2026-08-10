@@ -1,67 +1,51 @@
-import { useState } from 'react';
-import { ThreeLogoCanvas } from './components/ThreeLogoCanvas';
-import { Header } from './components/Header';
-import { Footer } from './components/Footer';
-import { DiscountModal } from './components/DiscountModal';
-import { BackgroundGrid } from './components/BackgroundGrid';
-import { PullToRefresh } from './components/PullToRefresh';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { sounds } from './utils/audio';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { CartProvider } from './context/CartContext';
+import { StoreLayout } from './components/layout/StoreLayout';
+import { Home } from './pages/Home';
+import { Collection } from './pages/Collection';
+import { ProductDetail } from './pages/ProductDetail';
+import { About } from './pages/About';
+import { FAQ } from './pages/FAQ';
+import { ShippingPolicy } from './pages/ShippingPolicy';
+import { ReturnsPolicy } from './pages/ReturnsPolicy';
+import { Contact } from './pages/Contact';
+import { Account } from './pages/Account';
+import { ComingSoonPage } from './pages/ComingSoonPage';
 
 export function App() {
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isAudioEnabled, setIsAudioEnabled] = useState(true);
-  const [refreshKey, setRefreshKey] = useState(0);
-
-  const handleOpenModal = () => {
-    setIsModalOpen(true);
-  };
-
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
-  };
-
-  const toggleAudio = () => {
-    const nextState = !isAudioEnabled;
-    setIsAudioEnabled(nextState);
-    sounds.enabled = nextState;
-    if (nextState) {
-      sounds.playClickSound();
-    }
-  };
-
-  const handleRefresh = async () => {
-    // Play sound and reset keys/states to simulate data refresh
-    sounds.playReleaseSound();
-    setRefreshKey((prev) => prev + 1);
-    // Lightweight async delay to let spinner be visible/felt
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  };
-
   return (
-    <main className="relative w-full h-dvh min-h-dvh overflow-hidden bg-white text-neutral-900 flex flex-col justify-between select-none font-sans antialiased">
-      {/* Pull down to refresh gesture indicator */}
-      <PullToRefresh onRefresh={handleRefresh} />
+    <BrowserRouter>
+      <CartProvider>
+        <Routes>
+          {/* Preserved 3D Rotating Logo Coming Soon Page */}
+          <Route path="/coming-soon" element={<ComingSoonPage />} />
 
-      {/* Technical Studio Background Lines & Reticle */}
-      <BackgroundGrid />
-
-      {/* Top Header with Centered Brand Title */}
-      <Header />
-
-      {/* Center Viewport: Interactive 3D Freely Rotating Logo */}
-      <section className="relative z-10 w-full h-full flex items-center justify-center">
-        <ErrorBoundary>
-          <ThreeLogoCanvas key={`canvas-${refreshKey}`} onLogoClick={handleOpenModal} isModalOpen={isModalOpen} />
-        </ErrorBoundary>
-      </section>
-
-      {/* Discount Signup Form Modal */}
-      <DiscountModal key={`modal-${refreshKey}`} isOpen={isModalOpen} onClose={handleCloseModal} />
-
-      {/* Bottom Footer with Sound Toggle Button at Bottom Right */}
-      <Footer onOpenModal={handleOpenModal} isAudioEnabled={isAudioEnabled} onToggleAudio={toggleAudio} />
-    </main>
+          {/* Full Streetwear Storefront Routes */}
+          <Route
+            path="/*"
+            element={
+              <StoreLayout>
+                <Routes>
+                  <Route path="/" element={<Home />} />
+                  <Route path="/collections" element={<Collection />} />
+                  <Route path="/collections/:slug" element={<Collection />} />
+                  <Route path="/products/:slug" element={<ProductDetail />} />
+                  <Route path="/about" element={<About />} />
+                  <Route path="/faq" element={<FAQ />} />
+                  <Route path="/shipping" element={<ShippingPolicy />} />
+                  <Route path="/returns" element={<ReturnsPolicy />} />
+                  <Route path="/contact" element={<Contact />} />
+                  <Route path="/account" element={<Account />} />
+                  <Route path="/account/login" element={<Account />} />
+                  {/* Catch-all fallback to Home */}
+                  <Route path="*" element={<Home />} />
+                </Routes>
+              </StoreLayout>
+            }
+          />
+        </Routes>
+      </CartProvider>
+    </BrowserRouter>
   );
 }
 
