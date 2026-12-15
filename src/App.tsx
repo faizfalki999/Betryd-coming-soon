@@ -1,67 +1,45 @@
-import { useState } from 'react';
-import { ThreeLogoCanvas } from './components/ThreeLogoCanvas';
-import { Header } from './components/Header';
-import { Footer } from './components/Footer';
-import { DiscountModal } from './components/DiscountModal';
-import { BackgroundGrid } from './components/BackgroundGrid';
-import { PullToRefresh } from './components/PullToRefresh';
+import { Suspense, lazy, useCallback, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { sounds } from './utils/audio';
+import { SignupForm } from './components/SignupForm';
+
+// Three.js is heavy, so the form renders first and the logo follows
+const ThreeLogoCanvas = lazy(() =>
+  import('./components/ThreeLogoCanvas').then((m) => ({ default: m.ThreeLogoCanvas })),
+);
+
+const FlatLogo = () => <img className="flat-logo" src="/white-bgr-logo.png" alt="" />;
 
 export function App() {
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isAudioEnabled, setIsAudioEnabled] = useState(true);
-  const [refreshKey, setRefreshKey] = useState(0);
-
-  const handleOpenModal = () => {
-    setIsModalOpen(true);
-  };
-
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
-  };
-
-  const toggleAudio = () => {
-    const nextState = !isAudioEnabled;
-    setIsAudioEnabled(nextState);
-    sounds.enabled = nextState;
-    if (nextState) {
-      sounds.playClickSound();
-    }
-  };
-
-  const handleRefresh = async () => {
-    // Play sound and reset keys/states to simulate data refresh
-    sounds.playReleaseSound();
-    setRefreshKey((prev) => prev + 1);
-    // Lightweight async delay to let spinner be visible/felt
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  };
+  const [spinSignal, setSpinSignal] = useState(0);
+  const handleSignup = useCallback(() => setSpinSignal((n) => n + 1), []);
 
   return (
-    <main className="relative w-full h-dvh min-h-dvh overflow-hidden bg-white text-neutral-900 flex flex-col justify-between select-none font-sans antialiased">
-      {/* Pull down to refresh gesture indicator */}
-      <PullToRefresh onRefresh={handleRefresh} />
+    <div className="page">
+      <header>
+        <span className="wordmark">Betryd Studio</span>
+      </header>
 
-      {/* Technical Studio Background Lines & Reticle */}
-      <BackgroundGrid />
+      <main>
+        <section className="stage" aria-label="Betryd logo">
+          <ErrorBoundary fallback={<FlatLogo />}>
+            <Suspense fallback={null}>
+              <ThreeLogoCanvas spinSignal={spinSignal} />
+            </Suspense>
+          </ErrorBoundary>
+        </section>
 
-      {/* Top Header with Centered Brand Title */}
-      <Header />
+        <section className="signup">
+          <h1>Betryd Studio. Coming soon!</h1>
+          <p className="lead">Join the list for early access and exclusive rewards.</p>
+          <SignupForm onSuccess={handleSignup} />
+        </section>
+      </main>
 
-      {/* Center Viewport: Interactive 3D Freely Rotating Logo */}
-      <section className="relative z-10 w-full h-full flex items-center justify-center">
-        <ErrorBoundary>
-          <ThreeLogoCanvas key={`canvas-${refreshKey}`} onLogoClick={handleOpenModal} isModalOpen={isModalOpen} />
-        </ErrorBoundary>
-      </section>
-
-      {/* Discount Signup Form Modal */}
-      <DiscountModal key={`modal-${refreshKey}`} isOpen={isModalOpen} onClose={handleCloseModal} />
-
-      {/* Bottom Footer with Sound Toggle Button at Bottom Right */}
-      <Footer onOpenModal={handleOpenModal} isAudioEnabled={isAudioEnabled} onToggleAudio={toggleAudio} />
-    </main>
+      <footer>
+        <a href="https://www.instagram.com/betryd.studio/" target="_blank" rel="noreferrer">Instagram @betryd.studio</a>
+        <a href="mailto:support@betryd.com">Email: support@betryd.com</a>
+      </footer>
+    </div>
   );
 }
 

@@ -2,11 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { sounds } from '../utils/audio';
 
 interface ThreeLogoCanvasProps {
-  onLogoClick: () => void;
-  isModalOpen: boolean;
+  /** Change this number to set the logo spinning */
+  spinSignal: number;
 }
 
 type Point = { x: number; y: number };
@@ -234,117 +233,88 @@ const traceLogo = (img: HTMLImageElement): TracedLogo | null => {
   return { shapes: [...shapes.values()], height: TRACE_HEIGHT };
 };
 
-export const ThreeLogoCanvas: React.FC<ThreeLogoCanvasProps> = ({
-  onLogoClick,
-  isModalOpen,
-}) => {
+// Speeds are in radians per second
+const IDLE_SPEED = 0.45;
+const DRAG_SPEED = 0.008; // radians per pixel
+
+export const ThreeLogoCanvas: React.FC<ThreeLogoCanvasProps> = ({ spinSignal }) => {
   const mountRef = useRef<HTMLDivElement>(null);
-
-  // Interaction refs
-  const isPointerDownRef = useRef(false);
-  const pointerStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const previousPointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const angularVelocityRef = useRef<{ x: number; y: number }>({ x: 0, y: 0.008 });
-  const logoGroupRef = useRef<THREE.Group | null>(null);
-
-  // Rotation & spin tracking refs
-  const accumulatedRotationRef = useRef(0);
-  const lastRotationYRef = useRef(0);
-  const lastRotationXRef = useRef(0);
-  const hasTriggeredRef = useRef(false);
-
-  const isModalOpenRef = useRef(isModalOpen);
-  const onLogoClickRef = useRef(onLogoClick);
+  const groupRef = useRef<THREE.Group | null>(null);
+  const isDraggingRef = useRef(false);
+  const lastPointerRef = useRef({ x: 0, y: 0, time: 0 });
+  const velocityRef = useRef({ x: 0, y: IDLE_SPEED });
 
   useEffect(() => {
-    isModalOpenRef.current = isModalOpen;
-    onLogoClickRef.current = onLogoClick;
-
-    if (!isModalOpen) {
-      accumulatedRotationRef.current = 0;
-      hasTriggeredRef.current = false;
+    if (spinSignal > 0 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      velocityRef.current = { x: 0, y: 14 };
     }
-  }, [isModalOpen, onLogoClick]);
+  }, [spinSignal]);
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    // Mobile detection for WebGL performance tuning
     const isMobile = window.innerWidth < 768;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-    // Scene setup
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#ffffff');
+    const camera = new THREE.PerspectiveCamera(20, 1, 0.1, 100);
+    camera.position.set(0, 0, 16);
 
-    // Camera setup
-    const aspect = container.clientWidth / container.clientHeight;
-    const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 1000);
-    camera.position.set(0, 0, 7.5);
-    
-    let logoGeometry: THREE.BufferGeometry | null = null;
-    let logoMaterial: THREE.MeshPhysicalMaterial | null = null;
+    let geometry: THREE.BufferGeometry | null = null;
+    let material: THREE.MeshPhysicalMaterial | null = null;
     let disposed = false;
 
-    // High performance WebGL renderer tuning
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: !isMobile,
-        alpha: true,
-        powerPreference: 'high-performance',
-        precision: isMobile ? 'mediump' : 'highp',
-      });
-    } catch (e) {
-      console.error('Failed to create WebGLRenderer:', e);
-      throw new Error('WebGL failed to initialize on this device.');
-    }
-    
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
+    // Throws when WebGL is unavailable; the error boundary shows the flat logo
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-
-    // Clear element
-    container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    // Lighting: studio environment for reflections, plus a key and rim light for form
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = environment;
-    scene.environmentIntensity = 0.25;
+    scene.environmentIntensity = 0.55;
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    keyLight.position.set(3, 4, 6);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    keyLight.position.set(-3, 5, 6);
     scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0xffffff, 1.0);
-    rimLight.position.set(-5, 2, -4);
-    scene.add(rimLight);
 
-    // Create 3D Logo Group
-    const logoGroup = new THREE.Group();
-    logoGroupRef.current = logoGroup;
-    scene.add(logoGroup);
+    const group = new THREE.Group();
+    group.rotation.set(0.08, -0.45, 0);
+    groupRef.current = group;
+    scene.add(group);
 
-    // Extrude the traced outline into a bevelled solid
+    // Size the logo (1 unit tall, LOGO_ASPECT wide) to fill the stage
+    const LOGO_ASPECT = 1.22;
+    const fit = () => {
+      const { clientWidth: width, clientHeight: height } = container;
+      if (!width || !height) return;
+      renderer.setSize(width, height);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      const viewHeight = 2 * camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const viewWidth = viewHeight * camera.aspect;
+      group.scale.setScalar(Math.min(viewHeight * 0.78, (viewWidth * 0.9) / LOGO_ASPECT));
+    };
+
+    // Extrude the traced outline into a thick, rounded solid
     const setupMesh = ({ shapes, height }: TracedLogo) => {
-      const geometry = new THREE.ExtrudeGeometry(shapes, {
-        depth: height * 0.07,
+      const extruded = new THREE.ExtrudeGeometry(shapes, {
+        depth: height * 0.08,
         bevelEnabled: true,
-        bevelThickness: height * 0.018,
-        bevelSize: height * 0.012,
-        bevelSegments: isMobile ? 4 : 7,
+        bevelThickness: height * 0.045,
+        bevelSize: height * 0.016,
+        bevelSegments: isMobile ? 5 : 8,
         curveSegments: 1,
       });
-      geometry.center();
-
-      // Smooth the curved sides while keeping the face/bevel edge crisp
-      logoGeometry = toCreasedNormals(geometry, THREE.MathUtils.degToRad(35));
-      geometry.dispose();
+      extruded.center();
+      geometry = toCreasedNormals(extruded, THREE.MathUtils.degToRad(35));
+      extruded.dispose();
 
       // Keep the flat front/back faces perfectly flat so reflections don't show triangles
-      const positions = logoGeometry.getAttribute('position');
-      const normals = logoGeometry.getAttribute('normal');
+      const positions = geometry.getAttribute('position');
+      const normals = geometry.getAttribute('normal');
       const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
       for (let i = 0; i < positions.count; i += 3) {
         a.fromBufferAttribute(positions, i);
@@ -358,174 +328,105 @@ export const ThreeLogoCanvas: React.FC<ThreeLogoCanvasProps> = ({
       }
       normals.needsUpdate = true;
 
-      logoMaterial = new THREE.MeshPhysicalMaterial({
-        color: 0x101010,
-        metalness: 0,
-        roughness: 0.9,
+      material = new THREE.MeshPhysicalMaterial({
+        color: 0x0c0a0b,
+        roughness: 0.42,
+        clearcoat: 1,
+        clearcoatRoughness: 0.12,
       });
-
-      const mesh = new THREE.Mesh(logoGeometry, logoMaterial);
-      const logoHeight = isMobile ? 1.8 : 2.1;
-      mesh.scale.setScalar(logoHeight / height);
-      logoGroup.add(mesh);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.scale.setScalar(1 / height);
+      group.add(mesh);
     };
 
-    // Use cached outline if already traced
     if (cachedLogo) {
       setupMesh(cachedLogo);
     } else {
       const img = new Image();
-      img.src = '/assets/betryd.png';
-      img.crossOrigin = 'anonymous';
-
       img.onload = () => {
         if (disposed) return;
-        const traced = traceLogo(img);
-        if (traced) {
-          cachedLogo = traced;
-          setupMesh(traced);
-        }
+        cachedLogo = traceLogo(img);
+        if (cachedLogo) setupMesh(cachedLogo);
       };
+      img.src = '/assets/betryd.png';
     }
 
-    // Animation Loop
-    let animationFrameId: number;
-    let clock = new THREE.Clock();
+    let frame = 0;
+    let lastTime = performance.now();
+    const animate = (now: number) => {
+      frame = requestAnimationFrame(animate);
+      const dt = Math.min(Math.max(now - lastTime, 0) / 1000, 0.05);
+      lastTime = now;
 
-    const animate = () => {
-      animationFrameId = requestAnimationFrame(animate);
+      if (!isDraggingRef.current) {
+        const velocity = velocityRef.current;
+        group.rotation.y += velocity.y * dt;
+        group.rotation.x += velocity.x * dt;
 
-      const elapsedTime = clock.getElapsedTime();
-
-      if (logoGroupRef.current) {
-        const currentY = logoGroupRef.current.rotation.y;
-        const currentX = logoGroupRef.current.rotation.x;
-
-        const deltaY = Math.abs(currentY - lastRotationYRef.current);
-        const deltaX = Math.abs(currentX - lastRotationXRef.current);
-
-        lastRotationYRef.current = currentY;
-        lastRotationXRef.current = currentX;
-
-        // Apply rotation from velocity if not actively dragging
-        if (!isPointerDownRef.current) {
-          logoGroupRef.current.rotation.y += angularVelocityRef.current.y;
-          logoGroupRef.current.rotation.x += angularVelocityRef.current.x;
-
-          // Gentle floating motion
-          logoGroupRef.current.position.y = Math.sin(elapsedTime * 1.5) * 0.08;
-
-          // Inertia damping back to steady auto-rotation
-          angularVelocityRef.current.y = THREE.MathUtils.lerp(angularVelocityRef.current.y, 0.007, 0.03);
-          angularVelocityRef.current.x = THREE.MathUtils.lerp(angularVelocityRef.current.x, 0, 0.03);
-        }
-
-        // Track user-driven rotation (active dragging OR fast user swipe/flick momentum)
-        const isUserSpinning =
-          isPointerDownRef.current ||
-          Math.abs(angularVelocityRef.current.y) > 0.015 ||
-          Math.abs(angularVelocityRef.current.x) > 0.015;
-
-        if (!isModalOpenRef.current && !hasTriggeredRef.current && isUserSpinning) {
-          // Filter out initial frame setup jump
-          if (deltaY < 1.0 && deltaX < 1.0) {
-            accumulatedRotationRef.current += deltaY + deltaX;
-          }
-
-          const REQUIRED_RADIANS = Math.PI * 8; // 4 full 360° revolutions (4th spin)
-          if (accumulatedRotationRef.current >= REQUIRED_RADIANS) {
-            hasTriggeredRef.current = true;
-            sounds.playModalOpenSound();
-            onLogoClickRef.current();
-          }
-        }
+        // Ease back to the idle spin, and level out any tilt
+        const ease = 1 - Math.exp(-1.8 * dt);
+        velocity.y += ((reducedMotion.matches ? 0 : IDLE_SPEED) - velocity.y) * ease;
+        velocity.x += (0 - velocity.x) * ease;
+        group.rotation.x += (0.08 - group.rotation.x) * ease;
       }
 
       renderer.render(scene, camera);
     };
 
-    animate();
-
-    // Handle Window Resize
-    const handleResize = () => {
-      if (!container) return;
-      const width = container.clientWidth;
-      const height = container.clientHeight;
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      renderer.setSize(width, height);
-    };
-
-    window.addEventListener('resize', handleResize);
+    fit();
+    const resizeObserver = new ResizeObserver(fit);
+    resizeObserver.observe(container);
+    frame = requestAnimationFrame(animate);
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', handleResize);
-      if (container.contains(renderer.domElement)) {
-        container.removeChild(renderer.domElement);
-      }
-
-      // Dispose all WebGL / Three.js resources
-      logoGroup.clear();
-      if (logoGeometry) logoGeometry.dispose();
-      if (logoMaterial) logoMaterial.dispose();
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      renderer.domElement.remove();
+      geometry?.dispose();
+      material?.dispose();
       environment.dispose();
       pmremGenerator.dispose();
-
       renderer.dispose();
-      scene.clear();
     };
   }, []);
 
-  // Pointer Event Handlers for 3D Trackball Rotation & Click Detection
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (isModalOpen) return;
-    isPointerDownRef.current = true;
-    sounds.playGrabSound();
-
-    pointerStartPosRef.current = { x: e.clientX, y: e.clientY };
-    previousPointerPosRef.current = { x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    isDraggingRef.current = true;
+    velocityRef.current = { x: 0, y: 0 };
+    lastPointerRef.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isPointerDownRef.current || !logoGroupRef.current || isModalOpen) return;
+    const group = groupRef.current;
+    if (!isDraggingRef.current || !group) return;
+    const last = lastPointerRef.current;
+    const dx = (e.clientX - last.x) * DRAG_SPEED;
+    const dy = (e.clientY - last.y) * DRAG_SPEED;
+    const seconds = Math.max(e.timeStamp - last.time, 8) / 1000;
 
-    const deltaX = e.clientX - previousPointerPosRef.current.x;
-    const deltaY = e.clientY - previousPointerPosRef.current.y;
-
-    const rotationSpeed = 0.008;
-    logoGroupRef.current.rotation.y += deltaX * rotationSpeed;
-    logoGroupRef.current.rotation.x += deltaY * rotationSpeed;
-
-    // Track velocity for inertia
-    angularVelocityRef.current = {
-      x: deltaY * rotationSpeed * 0.5,
-      y: deltaX * rotationSpeed * 0.5,
+    group.rotation.y += dx;
+    group.rotation.x = THREE.MathUtils.clamp(group.rotation.x + dy, -0.9, 0.9);
+    velocityRef.current = {
+      x: THREE.MathUtils.clamp(dy / seconds, -4, 4),
+      y: THREE.MathUtils.clamp(dx / seconds, -16, 16),
     };
-
-    previousPointerPosRef.current = { x: e.clientX, y: e.clientY };
+    lastPointerRef.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
   };
 
-  const handlePointerUp = () => {
-    if (!isPointerDownRef.current) return;
-    isPointerDownRef.current = false;
-    sounds.playReleaseSound();
+  const handlePointerEnd = () => {
+    isDraggingRef.current = false;
   };
 
   return (
     <div
-      className="relative w-full h-full flex items-center justify-center select-none cursor-grab active:cursor-grabbing"
+      ref={mountRef}
+      className="logo"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerLeave={() => {
-        isPointerDownRef.current = false;
-      }}
-    >
-      {/* ThreeJS WebGL Canvas Container */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full z-10" />
-    </div>
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
+    />
   );
 };
-
