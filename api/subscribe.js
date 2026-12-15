@@ -69,7 +69,7 @@ export default async function handler(req, res) {
     try {
       const { subject, html, text } = welcomeEmail({ name: trimmedName });
       await resend.emails.send({
-        from: 'Betryd Studio <hello@betryd.com>',
+        from: 'Betryd Studio <support@betryd.com>',
         to: trimmedEmail,
         subject,
         html,
