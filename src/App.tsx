@@ -7,7 +7,7 @@ const ThreeLogoCanvas = lazy(() =>
   import('./components/ThreeLogoCanvas').then((m) => ({ default: m.ThreeLogoCanvas })),
 );
 
-const FlatLogo = () => <img className="flat-logo" src="/white-bgr-logo.png" alt="" />;
+const FlatLogo = () => <img className="flat-logo" src="/logo-black.png" alt="" />;
 
 export function App() {
   const [spinSignal, setSpinSignal] = useState(0);
