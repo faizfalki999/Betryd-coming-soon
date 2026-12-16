@@ -68,13 +68,16 @@ export default async function handler(req, res) {
     // Send welcome email via Resend in its own try/catch to avoid blocking signup
     try {
       const { subject, html, text } = welcomeEmail({ name: trimmedName });
-      await resend.emails.send({
+      // Resend reports a refused email in `error` rather than throwing
+      const { data, error } = await resend.emails.send({
         from: 'Betryd Studio <support@betryd.com>',
         to: trimmedEmail,
         subject,
         html,
         text,
       });
+      if (error) console.error('Resend refused the welcome email:', JSON.stringify(error));
+      else console.log('Welcome email accepted by Resend:', data?.id);
     } catch (emailError) {
       console.error('Resend email error:', emailError);
     }
