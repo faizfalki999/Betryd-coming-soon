@@ -72,6 +72,11 @@ export default async function handler(req, res) {
       const { data, error } = await resend.emails.send({
         from: 'Betryd Studio <support@betryd.com>',
         to: trimmedEmail,
+        replyTo: 'support@betryd.com',
+        // Mailbox providers trust senders that offer a one-click unsubscribe
+        headers: {
+          'List-Unsubscribe': '<mailto:support@betryd.com?subject=Unsubscribe>',
+        },
         subject,
         html,
         text,
