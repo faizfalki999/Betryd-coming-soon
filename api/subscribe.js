@@ -59,13 +59,29 @@ export default async function handler(req, res) {
       );
     `;
 
-    // Insert new signup row into signups table
-    await sql`
-      INSERT INTO signups (name, email, created_at)
-      VALUES (${trimmedName}, ${trimmedEmail}, NOW());
+    // When the welcome email was last sent, so repeat signups can't be used to spam someone
+    await sql`ALTER TABLE signups ADD COLUMN IF NOT EXISTS welcome_sent_at TIMESTAMP WITH TIME ZONE;`;
+
+    // Insert the signup, or let someone already on the list get the email again (once a day).
+    // Returns no row when they already had it in the last 24 hours.
+    const claimed = await sql`
+      INSERT INTO signups (name, email, created_at, welcome_sent_at)
+      VALUES (${trimmedName}, ${trimmedEmail}, NOW(), NOW())
+      ON CONFLICT (email) DO UPDATE SET welcome_sent_at = NOW()
+      WHERE signups.welcome_sent_at IS NULL
+        OR signups.welcome_sent_at < NOW() - INTERVAL '24 hours'
+      RETURNING id;
     `;
 
+    if (claimed.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'You’re already on the list, and we emailed you recently. Please check your spam folder.',
+      });
+    }
+
     // Send welcome email via Resend in its own try/catch to avoid blocking signup
+    let emailSent = false;
     try {
       const { subject, html, text } = welcomeEmail({ name: trimmedName });
       // Resend reports a refused email in `error` rather than throwing
@@ -81,10 +97,16 @@ export default async function handler(req, res) {
         html,
         text,
       });
+      emailSent = !error;
       if (error) console.error('Resend refused the welcome email:', JSON.stringify(error));
       else console.log('Welcome email accepted by Resend:', data?.id);
     } catch (emailError) {
       console.error('Resend email error:', emailError);
+    }
+
+    // Nothing went out, so let them try again straight away
+    if (!emailSent) {
+      await sql`UPDATE signups SET welcome_sent_at = NULL WHERE id = ${claimed[0].id};`;
     }
 
     return res.status(200).json({
@@ -93,18 +115,6 @@ export default async function handler(req, res) {
     });
   } catch (error) {
     console.error('Database insertion error:', error);
-
-    // Handle duplicate email error (Postgres code 23505 or unique constraint error message)
-    if (
-      error?.code === '23505' ||
-      (error?.message && error.message.toLowerCase().includes('unique')) ||
-      (error?.message && error.message.toLowerCase().includes('duplicate'))
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: 'This email is already registered for early access!',
-      });
-    }
 
     return res.status(500).json({
       success: false,
